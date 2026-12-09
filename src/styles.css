@@ -1,0 +1,50 @@
+@import 'tailwindcss';
+
+:root {
+  --night: 160 22% 11%;
+  --night-2: 160 17% 17%;
+  --line-dark: 160 13% 27%;
+  --mint: 171 77% 64%;
+  --mint-ink: 168 59% 11%;
+  --teal: 169 77% 24%;
+  --teal-soft: 165 40% 92%;
+  --ground: 150 12% 96%;
+  --ink: 160 22% 11%;
+  --ink-soft: 162 10% 32%;
+  --line: 160 12% 88%;
+  --warn: 24 85% 35%;
+  --danger: 4 76% 40%;
+  --danger-soft: 4 80% 95%;
+}
+
+@theme inline {
+  --font-display: 'Space Grotesk', Inter, system-ui, sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
+  --color-night: hsl(var(--night));
+  --color-night-2: hsl(var(--night-2));
+  --color-line-dark: hsl(var(--line-dark));
+  --color-mint: hsl(var(--mint));
+  --color-mint-ink: hsl(var(--mint-ink));
+  --color-teal: hsl(var(--teal));
+  --color-teal-soft: hsl(var(--teal-soft));
+  --color-ground: hsl(var(--ground));
+  --color-ink: hsl(var(--ink));
+  --color-ink-soft: hsl(var(--ink-soft));
+  --color-line: hsl(var(--line));
+  --color-warn: hsl(var(--warn));
+  --color-danger: hsl(var(--danger));
+  --color-danger-soft: hsl(var(--danger-soft));
+}
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  background: hsl(var(--ground));
+  color: hsl(var(--ink));
+  font-family: var(--font-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
