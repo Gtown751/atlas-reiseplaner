@@ -1,0 +1,23 @@
+{
+  "id": "/atlas-reiseplaner/neu/",
+  "name": "ATLAS Reiseplaner",
+  "short_name": "ATLAS",
+  "description": "Orte merken, auf der Karte sehen und als Reise planen.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#15211D",
+  "theme_color": "#15211D",
+  "categories": ["travel"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Meine Reise", "url": "./#reise" },
+    { "name": "Entdecken", "url": "./#entdecken" }
+  ],
+  "share_target": { "action": "./", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } }
+}
