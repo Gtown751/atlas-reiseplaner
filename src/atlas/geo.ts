@@ -1,6 +1,7 @@
 // Google Maps helpers for ATLAS: loading, Places (New) search, Routes, opening hours.
 // Uses the Maps JavaScript API with the "places" and "routes" libraries.
 
+export type Cat = 'essen' | 'cafe' | 'bar' | 'sehen' | 'natur' | 'shopping' | 'hotel' | 'sonst'
 export type LatLng = { lat: number; lng: number }
 
 export type Spot = {
@@ -10,6 +11,8 @@ export type Spot = {
   lng: number
   address?: string
   type?: string
+  cat?: Cat
+  tz?: number // Zeitverschiebung des Ortes zu UTC in Minuten
   rating?: number
   ratingCount?: number
   priceLevel?: string
@@ -98,12 +101,27 @@ const PLACE_FIELDS = [
   'userRatingCount',
   'priceLevel',
   'priceRange',
+  'primaryType',
   'primaryTypeDisplayName',
+  'utcOffsetMinutes',
   'regularOpeningHours',
   'photos',
   'googleMapsURI',
   'editorialSummary',
 ]
+
+// Grobe Kategorie aus Googles Haupttyp (z. B. "italian_restaurant" -> essen)
+export function catOf(t?: string | null): Cat {
+  const x = t ?? ''
+  if (/hotel|lodging|hostel|motel|campground|guest_house|bed_and_breakfast|resort|inn$/.test(x)) return 'hotel'
+  if (/cafe|coffee|bakery|ice_cream|tea_house|dessert|confectionery|juice/.test(x)) return 'cafe'
+  if (/(^|_)bar$|pub|night_club|brewery|winery|beer_garden|wine/.test(x)) return 'bar'
+  if (/restaurant|food|meal_|deli|diner|bistro|steak|sandwich/.test(x)) return 'essen'
+  if (/park$|garden|beach|hiking|lake|forest|nature|mountain|zoo|playground/.test(x) && !/amusement|water_park|parking/.test(x)) return 'natur'
+  if (/store|shop|market|mall/.test(x)) return 'shopping'
+  if (/museum|attraction|gallery|landmark|monument|church|castle|theater|tourist|historical|cultural|plaza|bridge|observation|amusement|aquarium|water_park|stadium|opera|library|palace|temple|mosque|synagogue/.test(x)) return 'sehen'
+  return 'sonst'
+}
 
 function money(m: any): number | undefined {
   if (!m) return undefined
@@ -131,6 +149,8 @@ function toSpot(p: any): Spot {
     lng: loc.lng,
     address: p.formattedAddress ?? undefined,
     type: p.primaryTypeDisplayName ?? undefined,
+    cat: catOf(p.primaryType),
+    tz: p.utcOffsetMinutes ?? undefined,
     rating: p.rating ?? undefined,
     ratingCount: p.userRatingCount ?? undefined,
     priceLevel: p.priceLevel ? String(p.priceLevel).toUpperCase().replace(/\s+/g, '_') : undefined,
@@ -161,18 +181,18 @@ export async function findCity(name: string): Promise<{ name: string; center: La
 
 export async function searchText(
   query: string,
-  center: LatLng,
+  center: LatLng | null,
   opts: { openNow?: boolean; max?: number } = {},
 ): Promise<Spot[]> {
   const { Place } = await lib('places')
   const req: any = {
     textQuery: query,
     fields: PLACE_FIELDS,
-    locationBias: { center, radius: 12000 },
     maxResultCount: opts.max ?? 12,
     language: 'de',
     region: 'de',
   }
+  if (center) req.locationBias = { center, radius: 12000 }
   if (opts.openNow) req.isOpenNow = true
   const { places } = await Place.searchByText(req)
   return (places ?? []).map(toSpot)
@@ -194,6 +214,14 @@ export async function searchNearby(
     region: 'de',
   })
   return (places ?? []).map(toSpot)
+}
+
+// Einen Ort frisch von Google holen (Tippen auf die Karte, veraltete Daten)
+export async function fetchSpot(id: string): Promise<Spot> {
+  const { Place } = await lib('places')
+  const p = new Place({ id, requestedLanguage: 'de' })
+  await p.fetchFields({ fields: PLACE_FIELDS.filter((f) => f !== 'id') })
+  return toSpot(p)
 }
 
 export type Extra = { groups?: boolean; children?: boolean; reservable?: boolean }

@@ -45,6 +45,10 @@ body {
   font-family: var(--font-sans);
 }
 
+button, a, select, input, textarea, summary { touch-action: manipulation; }
+:focus-visible { outline: 3px solid hsl(var(--teal)); outline-offset: 2px; }
+.bg-night :focus-visible { outline-color: hsl(var(--mint)); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
