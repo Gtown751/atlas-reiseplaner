@@ -5,6 +5,8 @@ import type { PlanStop } from '../src/app/plan.ts'
 import { namesFromMaps, parseInput, safeUrl, srcKind } from '../src/app/parse.ts'
 import { decodeTrip, encodeTrip } from '../src/app/share.ts'
 import { catOf } from '../src/atlas/geo.ts'
+import * as store from '../src/app/store.ts'
+import { mapsLink } from '../src/app/exporter.ts'
 
 // Öffnungszeiten: d = Wochentage (0 = Sonntag), von/bis Stunde
 const open = (d: number[], a: number, b: number) => d.map((x) => ({ o: [x, a, 0], c: b < 24 ? [x, b, 0] : [(x + 1) % 7, b - 24, 0] }))
@@ -122,6 +124,7 @@ test('Reise-Link hin und zurück, kaputte Links werden abgelehnt', async () => {
   const evil = (over: any[]) => '0' + btoa(JSON.stringify([1, 'x', 'y', 1, 1, '2027-04-01', '09:00', '20:00', 0, [[over]]])).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
   await assert.rejects(decodeTrip(evil(['<img src=x>', 'n', 1, 1, 60])))
   await assert.rejects(decodeTrip(evil(['ChIJabcde', 'n', 999, 1, 60])))
+  for (const id of ['constructor', '__proto__', 'toString']) await assert.rejects(decodeTrip(evil([id, 'n', 1, 1, 60])), id)
   assert.equal((await decodeTrip(evil(['ChIJabcde', 'n', 1, 1, 60]))).days[0].length, 1)
 })
 
@@ -150,4 +153,39 @@ test('Paris in 3 Tagen: Nachbarn bleiben zusammen, kein Zickzack', () => {
     assert.ok(way < (mode === 'WALKING' ? 400 : 230), 'Weg ' + Math.round(way) + ' ' + show)
     r.days.forEach((d, i) => schedule(d, d.map((s, k) => estMin(k ? d[k - 1] : base, s, mode)), frames(3)[i].start).forEach((x, k) => assert.notEqual(x.status, 'zu', d[k].id + show)))
   }
+})
+
+const place = (id: string) => ({ id, name: id, lat: 1, lng: 1, lists: [], added: 1 })
+const trip = (over: any = {}) => ({ id: 't', name: 'T', city: 'C', center: { lat: 1, lng: 1 }, start: '2027-01-01', from: '10:00', to: '20:00', mode: 'WALKING', days: [], rest: [], ...over })
+test('Speicher: kaputte und bösartige Daten legen die App nicht lahm', () => {
+  const x = store.sanitize({ v: 2, places: { a: place('aaaaa'), b: { ...place('b'), id: 'constructor' }, c: { ...place('ccccc'), src: 'javascript:alert(1)', lat: 'x' } }, lists: [], trips: [
+    trip({ days: [[{ id: 'constructor', stay: 5 }, { id: 'aaaaa', stay: 5 }, { id: 'aaaaa', stay: 5 }]], rest: [{ id: 'aaaaa' }, { id: 'toString' }] }), trip({ id: 'u', start: ['2027-01-01'] })] })!
+  assert.deepEqual(Object.keys(x.places), ['aaaaa'])
+  assert.equal(x.trips.length, 1)
+  assert.deepEqual([x.trips[0].days, x.trips[0].rest], [[[{ id: 'aaaaa', stay: 5 }]], []])
+  assert.equal(store.sanitize({ v: 1 }), null)
+  assert.equal(store.sanitize('x'), null)
+})
+test('Rückgängig nimmt keine neueren Änderungen mit, neue Google-ID wirft Ort nicht raus', () => {
+  store.savePlaces([place('ort-a'), place('ort-b')])
+  store.removePlace('ort-a')
+  store.undo()
+  assert.ok(store.get().places['ort-a'])
+  store.removePlace('ort-a')
+  store.patchPlace('ort-b', { rating: 4 }, true) // Hintergrund: Angebot bleibt
+  store.undo()
+  assert.ok(store.get().places['ort-a'])
+  store.removePlace('ort-a')
+  store.patchPlace('ort-b', { note: 'neu' })
+  store.undo()
+  assert.equal(store.get().places['ort-b'].note, 'neu')
+  store.patchPlace('ort-b', { id: 'andere-id', name: 'B2' })
+  assert.deepEqual([store.get().places['ort-b'].id, store.get().places['ort-b'].name], ['ort-b', 'B2'])
+  store.patchPlace('ort-b', { photo: 'https://places.googleapis.com/x?key=AIzaGEHEIM' })
+  assert.ok(!store.backupJson().includes('GEHEIM'))
+})
+test('Google-Maps-Link', () => {
+  assert.equal(mapsLink([], 'WALKING'), null)
+  assert.match(mapsLink([{ id: 'x', name: 'A&B' }], 'WALKING')!, /query=A%26B&query_place_id=x/)
+  assert.match(mapsLink([{ id: 'x', name: 'A' }, { id: 'y', name: 'B' }], 'TRANSIT')!, /travelmode=transit&origin=A.*destination_place_id=y/)
 })

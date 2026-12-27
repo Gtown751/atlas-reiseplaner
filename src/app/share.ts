@@ -84,6 +84,7 @@ export async function decodeTrip(code: string): Promise<SharedTrip> {
   }
   if (!Array.isArray(a) || a[0] !== 1 || !Array.isArray(a[9])) throw new Error('Der Link ist beschädigt.')
   const start = str(a[5], 10)
+  const seen = new Set<string>()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number.isNaN(Date.parse(start))) throw new Error('Der Link ist beschädigt.')
   return {
     name: str(a[1], 80, 'Reise') || 'Reise',
@@ -92,13 +93,15 @@ export async function decodeTrip(code: string): Promise<SharedTrip> {
     start,
     from: time(a[6], '10:00'),
     to: time(a[7], '20:00'),
-    mode: MODES[a[8]] ?? 'WALKING',
+    mode: (Number.isInteger(a[8]) && MODES[a[8]]) || 'WALKING',
     days: a[9].slice(0, 14).map((d: unknown) => {
       if (!Array.isArray(d)) throw new Error('Der Link ist beschädigt.')
-      return d.slice(0, 30).map((s: any) => {
+      return d.slice(0, 30).flatMap((s: any) => {
         const id = str(s?.[0], 300)
-        if (!/^[\w-]{5,300}$/.test(id)) throw new Error('Der Link ist beschädigt.')
-        return { id, name: str(s[1], 120, 'Ort') || 'Ort', lat: num(s[2], -90, 90), lng: num(s[3], -180, 180), stay: Math.round(num(s[4], 0, 720)) }
+        if (!/^[\w-]{5,300}$/.test(id) || id in {}) throw new Error('Der Link ist beschädigt.')
+        if (seen.has(id)) return []
+        seen.add(id)
+        return [{ id, name: str(s[1], 120, 'Ort') || 'Ort', lat: num(s[2], -90, 90), lng: num(s[3], -180, 180), stay: Math.round(num(s[4], 0, 720)) }]
       })
     }),
   }

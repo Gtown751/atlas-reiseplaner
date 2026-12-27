@@ -7,7 +7,7 @@ import type { CatId } from '../atlas/data.ts'
 import { MapView } from './MapView.tsx'
 import type { Line, Pin } from './MapView.tsx'
 import { Chip, Chips, Ghost, IconBtn, Note, Primary, inputCls } from './ui.tsx'
-import { addToDay, dayDate, get, ls, patchPlace, patchTrip, savePlaces, set, setUndoable, toast, uid, undo, useStore, useToast } from './store.ts'
+import { addToDay, dayDate, get, ls, patchPlace, patchTrip, savePlaces, set, setUndoable, toast, uid, undo, useSaveFailed, useStore, useToast } from './store.ts'
 import type { Place, Trip } from './store.ts'
 import { autoPlan } from './plan.ts'
 import { dayColor, errText, nowAt, useDayPlans, useMedia, useWeather, weatherKey } from './hooks.ts'
@@ -209,6 +209,7 @@ function Main({ apiKey, onKey }: { apiKey: string; onKey: () => void }) {
   const [day, setDay] = useState<number | null>(null)
   const [detours, setDetours] = useState<(Spot & { off: number })[] | null>(null)
 
+  const saveFailed = useSaveFailed()
   const trip = st.trips.find((t) => t.id === st.trip) ?? null
   const { days, error: routeError } = useDayPlans(st, trip, ready && tab === 'reise')
   const weather = useWeather(tab === 'reise' ? trip : null)
@@ -217,6 +218,7 @@ function Main({ apiKey, onKey }: { apiKey: string; onKey: () => void }) {
   useEffect(() => {
     const off = onAuthFailure(() => setAuthBad(true))
     loadGoogleMaps(apiKey).then(() => setReady(true), (e) => setFatal(errText(e)))
+    void navigator.storage?.persist?.()
     installSubs.add(setPrompt)
     return () => {
       off()
@@ -229,12 +231,18 @@ function Main({ apiKey, onKey }: { apiKey: string; onKey: () => void }) {
     if (!history.state?.ov) history.pushState({ ov: 1 }, '')
     setOv(o)
   }, [])
+  const closing = useRef(false)
   const closeOv = useCallback(() => {
-    if (history.state?.ov) history.back()
-    else setOv(null)
+    if (!history.state?.ov) return setOv(null)
+    if (closing.current) return // Doppeltipp soll ATLAS nicht verlassen
+    closing.current = true
+    history.back()
   }, [])
   useEffect(() => {
-    const f = () => !history.state?.ov && setOv(null)
+    const f = () => {
+      closing.current = false
+      if (!history.state?.ov) setOv(null)
+    }
     window.addEventListener('popstate', f)
     return () => window.removeEventListener('popstate', f)
   }, [])
@@ -262,8 +270,12 @@ function Main({ apiKey, onKey }: { apiKey: string; onKey: () => void }) {
     ;(async () => {
       for (const id of stale.split(',').slice(0, 40)) {
         if (off) return
-        const got = await fetchSpot(id).catch(() => null)
-        patchPlace(id, { ...(got ?? {}), fresh: Date.now() })
+        try {
+          patchPlace(id, { ...(await fetchSpot(id)), fresh: Date.now() }, true)
+        } catch (e) {
+          // Ort gibt es nicht mehr: weiter. Alles andere (offline, Limit, Schlüssel) träfe auch den Rest.
+          if (!/NOT_FOUND|INVALID_ARGUMENT|not found/i.test(String((e as Error)?.message ?? e))) return
+        }
       }
     })()
     return () => {
@@ -342,6 +354,7 @@ function Main({ apiKey, onKey }: { apiKey: string; onKey: () => void }) {
   const body = (
     <>
       {fatal && <Note bad>{fatal}</Note>}
+      {saveFailed && <Note bad>Nicht gespeichert: Der Speicher dieses Browsers ist voll oder gesperrt. Sichere deine Orte jetzt unter Einstellungen als Datei.</Note>}
       {tab === 'orte' && <PlacesTab all={all} shown={shown} lists={lists} setList={setListF} cat={catF} setCat={setCatF} onOpen={(id) => openOv({ t: 'place', id })} onAdd={() => openOv({ t: 'add', text: '' })} onDiscover={() => setTab('entdecken')} />}
       <div className={tab === 'entdecken' ? 'flex flex-col gap-4' : 'hidden'}><DiscoverTab ready={ready} visible={tab === 'entdecken'} mapC={mapC} results={results} setResults={setResults} onOpen={(s) => openOv({ t: 'place', id: s.id, spot: s })} /></div>
       {tab === 'reise' && <TripTab trip={trip} days={days} day={shownDay} setDay={(d) => { setDay(d); setDetours(null); setFocus(null) }} weather={weather} error={routeError} detours={detours} setDetours={setDetours} ready={ready}
@@ -516,10 +529,13 @@ function DiscoverTab({ ready, visible, mapC, results, setResults, onOpen }: { re
   const ideas = ideasFor(group, persons)
   const act = ideas.includes(idea) ? idea : ideas[0]
   const seq = useRef(0)
+  const last = useRef('')
+  const adopted = useRef(st.city)
 
   // Von einer Reise hierher gewechselt: dort suchen
   useEffect(() => {
-    if (visible && st.center && st.city && st.city !== where?.name) {
+    if (visible && st.center && st.city && st.city !== adopted.current) {
+      adopted.current = st.city
       setInput(st.city)
       setWhere({ c: st.center, name: st.city })
     }
@@ -529,16 +545,18 @@ function DiscoverTab({ ready, visible, mapC, results, setResults, onOpen }: { re
   const q = cat === 'erleben' ? act : CATS.find((x) => x.id === cat)!.query(group, persons)
   useEffect(() => {
     if (!ready || !visible || !where) return
+    const ask = JSON.stringify([where, q, openNow])
+    if (ask === last.current) return // schon bezahlt
+    last.current = ask
     const my = ++seq.current
     setBusy(true)
     setErr(null)
     searchText(where.name ? `${q} in ${where.name}` : q, where.c, { openNow, max: 15 })
       .then((l) => { if (my === seq.current) { setResults(l); setDone(true) } })
-      .catch((e) => { if (my === seq.current) { setErr(errText(e)); setResults([]) } })
+      .catch((e) => { if (my === seq.current) { last.current = ''; setErr(errText(e)); setResults([]) } })
       .finally(() => my === seq.current && setBusy(false))
-    // „visible" bewusst nur beim ersten Mal: Tab-Wechsel soll keine neue bezahlte Suche auslösen
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, visible && !done, where, q, openNow])
+  }, [ready, visible, where, q, openNow])
 
   async function go(e: React.FormEvent) {
     e.preventDefault()
@@ -549,6 +567,7 @@ function DiscoverTab({ ready, visible, mapC, results, setResults, onOpen }: { re
       const c = await findCity(input.trim())
       if (!c) return setErr(`„${input}“ wurde nicht gefunden.`)
       setInput(c.name)
+      adopted.current = c.name
       setWhere({ c: c.center, name: c.name })
       set((s) => ({ ...s, city: c.name, center: c.center }))
     } catch (x) {
@@ -732,7 +751,7 @@ function DayView({ trip, d, i, w, ready, detours, setDetours, onOpen, onDiscover
     }
     const { off: _o, ...spot } = s
     savePlaces([spot])
-    change((x) => [...x.slice(0, best), { id: s.id, stay: defaultStay(s.type) }, ...x.slice(best)])
+    patchTrip(trip.id, (t) => ({ ...t, rest: t.rest.filter((q) => q.id !== s.id), days: t.days.map((x, n) => (n === i ? [...x.slice(0, best), { id: s.id, stay: defaultStay(s.type) }, ...x.slice(best)] : x)) }))
     setDetours(detours?.filter((x) => x.id !== s.id) ?? null)
   }
 

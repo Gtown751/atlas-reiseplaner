@@ -42,10 +42,13 @@ export function ls(k: string, v?: string | null): string | null {
     if (v === null) localStorage.removeItem(k)
     else localStorage.setItem(k, v)
   } catch {
+    if (typeof v === 'string') saveFailed = true
     return null
   }
+  if (typeof v === 'string') saveFailed = false
   return null
 }
+let saveFailed = false
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -59,7 +62,7 @@ export function sanitize(x: any): State | null {
   const lid = new Set(lists.map((l) => l.id))
   const places: Record<string, Place> = {}
   for (const p of Object.values(x.places ?? {}) as any[]) {
-    if (!p || !s(p.id, 300) || !s(p.name, 300) || !isNum(p.lat, -90, 90) || !isNum(p.lng, -180, 180)) continue
+    if (!p || !s(p.id, 300) || p.id in {} || !s(p.name, 300) || !isNum(p.lat, -90, 90) || !isNum(p.lng, -180, 180)) continue
     const periods = Array.isArray(p.periods)
       ? p.periods.filter((q: any) => Array.isArray(q?.o) && q.o.length === 3 && q.o.every((n: any) => isNum(n, 0, 59)) && (q.c === null || (Array.isArray(q.c) && q.c.length === 3 && q.c.every((n: any) => isNum(n, 0, 59)))))
       : undefined
@@ -78,14 +81,19 @@ export function sanitize(x: any): State | null {
   }
   const hhmm = (v: unknown, fb: string) => (typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : fb)
   const trips: Trip[] = (Array.isArray(x.trips) ? x.trips : [])
-    .filter((t: any) => s(t?.id, 40) && /^\d{4}-\d\d-\d\d$/.test(t?.start) && isNum(t?.center?.lat, -90, 90) && isNum(t?.center?.lng, -180, 180) && Array.isArray(t.days))
-    .map((t: any) => ({
+    .filter((t: any) => s(t?.id, 40) && typeof t.start === 'string' && /^\d{4}-\d\d-\d\d$/.test(t?.start) && isNum(t?.center?.lat, -90, 90) && isNum(t?.center?.lng, -180, 180) && Array.isArray(t.days))
+    .map((t: any) => {
+      // Jeder Ort höchstens einmal je Reise, und nur wenn es ihn wirklich gibt
+      const seen = new Set<string>()
+      const once = (q: any) => typeof q?.id === 'string' && Object.hasOwn(places, q.id) && !seen.has(q.id) && !!seen.add(q.id)
+      return {
       id: t.id, name: s(t.name, 80) || 'Reise', city: s(t.city, 80) ?? '', center: { lat: t.center.lat, lng: t.center.lng }, start: t.start,
       from: hhmm(t.from, '10:00'), to: hhmm(t.to, '20:00'), mode: ['WALKING', 'BICYCLING', 'TRANSIT', 'DRIVING'].includes(t.mode) ? t.mode : 'WALKING',
       base: t.base && s(t.base.id, 300) && isNum(t.base.lat, -90, 90) && isNum(t.base.lng, -180, 180) ? { id: t.base.id, name: s(t.base.name, 200) ?? 'Unterkunft', lat: t.base.lat, lng: t.base.lng } : undefined,
-      days: t.days.slice(0, 14).map((d: any) => (Array.isArray(d) ? d : []).filter((q: any) => places[q?.id]).map((q: any) => ({ id: q.id, stay: isNum(q.stay, 0, 720) ? q.stay : 60 }))),
-      rest: (Array.isArray(t.rest) ? t.rest : []).filter((q: any) => places[q?.id]).map((q: any) => ({ id: q.id, why: q.why === 'zu' ? 'zu' : 'zeit' })),
-    }))
+      days: t.days.slice(0, 14).map((d: any) => (Array.isArray(d) ? d : []).filter(once).map((q: any) => ({ id: q.id, stay: isNum(q.stay, 0, 720) ? q.stay : 60 }))),
+      rest: (Array.isArray(t.rest) ? t.rest : []).filter(once).map((q: any) => ({ id: q.id, why: q.why === 'zu' ? 'zu' : 'zeit' })),
+      }
+    })
   return {
     v: 2, places, lists, trips,
     trip: trips.some((t) => t.id === x.trip) ? x.trip : (trips[0]?.id ?? null),
@@ -127,10 +135,13 @@ const sub = (f: () => void) => {
 }
 
 export const get = () => state
-export function set(fn: (s: State) => State) {
+// still = Nachladen im Hintergrund, beendet kein angebotenes „Rückgängig"
+export function set(fn: (s: State) => State, still = false) {
   const next = fn(state)
   if (next === state) return
   state = next
+  // Rückgängig stellt den ganzen Stand her und würde neuere Änderungen mitnehmen
+  if (!still && canUndo) undoState = null
   ls(KEY, JSON.stringify(state))
   emit()
 }
@@ -152,7 +163,8 @@ export function toast(text: string, before?: State) {
 }
 let canUndo = false
 export function undo() {
-  if (undoState && canUndo) set(() => undoState!.state)
+  const back = undoState?.state
+  if (back && canUndo) set(() => back)
   undoState = null
   emit()
 }
@@ -164,6 +176,7 @@ export function useToast() {
     return toastSnap
   })
 }
+export const useSaveFailed = () => useSyncExternalStore(sub, () => saveFailed)
 export const useStore = () => useSyncExternalStore(sub, () => state)
 
 // Zweites Fenster: Änderungen übernehmen statt überschreiben
@@ -174,6 +187,7 @@ if (typeof window !== 'undefined')
       const n = sanitize(JSON.parse(e.newValue))
       if (n) {
         state = n
+        if (canUndo) undoState = null
         emit()
       }
     } catch {
@@ -206,7 +220,10 @@ export function removePlace(id: string) {
   })
 }
 
-export const patchPlace = (id: string, p: Partial<Place>) => set((st) => (st.places[id] ? { ...st, places: { ...st.places, [id]: { ...st.places[id], ...p } } } : st))
+// Google kann einem Ort eine neue ID geben. In ATLAS bleibt die alte, sonst fällt er aus der Reise.
+export const patchPlace = (id: string, p: Partial<Place>, still = false) => set((st) => (Object.hasOwn(st.places, id) ? { ...st, places: { ...st.places, [id]: { ...st.places[id], ...p, id } } } : st), still)
+// Fotoadressen enthalten den Google-Schlüssel und gehören nicht in eine Datei
+export const backupJson = () => JSON.stringify({ ...state, places: Object.fromEntries(Object.entries(state.places).map(([k, p]) => [k, { ...p, photo: undefined }])) })
 export const patchTrip = (id: string, fn: (t: Trip) => Trip) => set((st) => ({ ...st, trips: st.trips.map((t) => (t.id === id ? fn(t) : t)) }))
 
 export function addToDay(tripId: string, day: number, id: string, stay: number) {

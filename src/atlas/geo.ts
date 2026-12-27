@@ -150,7 +150,8 @@ function toSpot(p: any): Spot {
     address: p.formattedAddress ?? undefined,
     type: p.primaryTypeDisplayName ?? undefined,
     cat: catOf(p.primaryType),
-    tz: p.utcOffsetMinutes ?? undefined,
+    // Gleiche Zeit wie auf dem Handy: nichts merken, dann stimmt es auch nach der Zeitumstellung
+    tz: p.utcOffsetMinutes == null || p.utcOffsetMinutes === -new Date().getTimezoneOffset() ? undefined : p.utcOffsetMinutes,
     rating: p.rating ?? undefined,
     ratingCount: p.userRatingCount ?? undefined,
     priceLevel: p.priceLevel ? String(p.priceLevel).toUpperCase().replace(/\s+/g, '_') : undefined,

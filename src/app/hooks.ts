@@ -58,6 +58,9 @@ export function useDayPlans(st: State, trip: Trip | null, ready: boolean): { day
       let start = dayDate(trip, i, trip.from)
       // Google kennt Fahrpläne nur rund 100 Tage voraus: gleichen Wochentag nehmen
       if (trip.mode === 'TRANSIT') while (start.getTime() > Date.now() + 90 * 864e5) start = new Date(start.getTime() - 7 * 864e5)
+      // Abfahrt in der Zeit des Reiseziels, nicht des Handys
+      const tz = places.find((p) => p.tz != null)?.tz
+      if (trip.mode === 'TRANSIT' && tz != null) start = new Date(start.getTime() - (tz + start.getTimezoneOffset()) * 60000)
       const key = JSON.stringify([trip.mode, pts.map((p) => [p.lat.toFixed(5), p.lng.toFixed(5)]), trip.mode === 'TRANSIT' ? [start.getTime(), pts.map((p) => p.stay)] : 0])
       return { places, pts, start, key }
     })

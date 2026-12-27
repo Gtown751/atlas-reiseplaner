@@ -4,7 +4,7 @@ import { distM, fetchSpot, findCity, isOpenAt, searchText } from '../atlas/geo.t
 import type { LatLng, Mode, Spot } from '../atlas/geo.ts'
 import { MODES, costLine, defaultStay, priceLabel } from '../atlas/data.ts'
 import { Chip, Chips, Field, Ghost, IconBtn, Note, Overlay, Primary, inputCls } from './ui.tsx'
-import { addToDay, dayDate, get, iso, ls, patchPlace, patchTrip, removePlace, sanitize, savePlaces, set, setUndoable, toast, uid, useStore } from './store.ts'
+import { addToDay, backupJson, dayDate, get, iso, ls, patchPlace, patchTrip, removePlace, sanitize, savePlaces, set, setUndoable, toast, uid, useStore } from './store.ts'
 import type { Trip } from './store.ts'
 import { parseInput, srcKind } from './parse.ts'
 import type { SrcKind } from './parse.ts'
@@ -95,7 +95,8 @@ export function AddOverlay({ initial, near, onClose, onSaved }: { initial: strin
   }
   // Über „Teilen" geöffnet: gleich suchen
   useEffect(() => {
-    if (initial && !ran.current) {
+    // Nur bei genau einem Ort: jede Suche kostet, und ein fremder Link soll keine auslösen können
+    if (initial && !ran.current && p.names.length <= 1) {
       ran.current = true
       void run()
     }
@@ -178,7 +179,7 @@ export function PlaceOverlay({ id, spot, onClose, onShow }: { id: string; spot?:
       .then((x) => {
         if (off) return
         setLive(x)
-        if (get().places[id]) patchPlace(id, { ...x, fresh: Date.now() })
+        if (get().places[id]) patchPlace(id, { ...x, fresh: Date.now() }, true)
       })
       .catch((e) => !off && setErr(errText(e)))
     return () => {
@@ -263,7 +264,7 @@ export const frames = (t: Pick<Trip, 'start' | 'from' | 'to'>, n: number) =>
 export function planTrip(t: Trip, ids: string[]): Trip {
   const { places } = get()
   const stay = new Map(t.days.flat().map((q) => [q.id, q.stay]))
-  const stops = ids.flatMap((id) => (places[id] ? [{ ...places[id], stay: stay.get(id) ?? defaultStay(places[id].type) }] : []))
+  const stops = [...new Set(ids)].flatMap((id) => (places[id] ? [{ ...places[id], stay: stay.get(id) ?? defaultStay(places[id].type) }] : []))
   const r = autoPlan(stops, frames(t, t.days.length), t.mode, t.base ?? null)
   return { ...t, days: r.days.map((d) => d.map((s) => ({ id: s.id, stay: s.stay }))), rest: r.rest.map((x) => ({ id: x.stop.id, why: x.why })) }
 }
@@ -334,6 +335,7 @@ export function TripOverlay({ trip, near, onClose, onDone }: { trip?: Trip; near
   }
 
   function create() {
+    if (get().trips.some((x) => x.id === draft!.id)) return // Doppeltipp
     const t = planTrip(draft!, [...pick])
     set((s) => ({ ...s, trips: [t, ...s.trips], trip: t.id }))
     onDone(t.id)
@@ -468,6 +470,7 @@ export function InstallHelp({ prompt }: { prompt: any }) {
           <li>Diese Seite in Safari öffnen.</li>
           <li>Unten auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.</li>
           <li>ATLAS vom Home-Bildschirm starten und dort einrichten. Die App hat auf dem iPhone einen eigenen Speicher. Schon gemerkte Orte nimmst du mit einer Sicherung mit.</li>
+          <li>Ohne Installation kann Safari deine Orte löschen, wenn du ATLAS länger nicht öffnest.</li>
         </>
       ) : (
         <>
@@ -486,14 +489,14 @@ export function BackupButtons() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
-        <Ghost onClick={() => void saveFile(`atlas-sicherung-${iso(new Date())}.json`, 'application/json', JSON.stringify(get()))}><Download size={16} aria-hidden /> Sicherung speichern</Ghost>
+        <Ghost onClick={() => void saveFile(`atlas-sicherung-${iso(new Date())}.json`, 'application/json', backupJson())}><Download size={16} aria-hidden /> Sicherung speichern</Ghost>
         <Ghost onClick={() => file.current?.click()}><Upload size={16} aria-hidden /> Sicherung einlesen</Ghost>
         <input ref={file} type="file" accept=".json,application/json" className="hidden" aria-label="Sicherungsdatei" onChange={async (e) => {
           const f = e.target.files?.[0]
           e.target.value = ''
           setErr(null)
           if (!f) return
-          if (f.size > 8e6) return setErr('Die Datei ist zu groß für eine ATLAS-Sicherung.')
+          if (f.size > 4e6) return setErr('Die Datei ist zu groß für eine ATLAS-Sicherung.')
           try {
             const n = sanitize(JSON.parse(await f.text()))
             if (!n) throw 0
